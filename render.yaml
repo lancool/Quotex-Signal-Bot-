@@ -1,0 +1,21 @@
+services:
+  - type: worker
+    name: quotex-signal-bot
+    runtime: python
+    buildCommand: pip install -r requirements.txt
+    startCommand: python -m qxsignal
+    disk:
+      name: quotex-signal-state
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_CHAT_ID
+        sync: false
+      - key: QUOTEX_SSID
+        sync: false
+      - key: DATABASE_PATH
+        value: /var/data/signals.sqlite3
