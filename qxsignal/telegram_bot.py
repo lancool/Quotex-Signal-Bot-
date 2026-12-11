@@ -1,8 +1,20 @@
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
-from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes
+from telegram import (
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    ReplyKeyboardMarkup,
+    Update,
+)
+from telegram.ext import (
+    Application,
+    CallbackQueryHandler,
+    CommandHandler,
+    ContextTypes,
+    MessageHandler,
+    filters,
+)
 
 from .config import Config
 from .models import Signal
@@ -16,8 +28,33 @@ class TelegramBot:
         self.application = Application.builder().token(config.telegram_token).build()
         self.application.add_handler(CommandHandler("start", self.start))
         self.application.add_handler(CommandHandler("status", self.status))
+        self.application.add_handler(CommandHandler("stop", self.stop))
+        self.application.add_handler(CommandHandler("resume", self.resume))
         self.application.add_handler(CallbackQueryHandler(self.callback))
+        self.application.add_handler(
+            MessageHandler(filters.TEXT & ~filters.COMMAND, self.control_button)
+        )
         self.timezone = ZoneInfo(config.timezone)
+
+    @staticmethod
+    def _control_keyboard() -> ReplyKeyboardMarkup:
+        return ReplyKeyboardMarkup(
+            [["⏹ Stop signals"], ["▶️ Resume signals"]],
+            resize_keyboard=True,
+            is_persistent=True,
+        )
+
+    async def send_control_panel(self) -> None:
+        message = (
+            "Signals are currently paused."
+            if not self.store.signals_enabled()
+            else "Quotex OTC signal bot is online. Use these buttons to pause or resume."
+        )
+        await self.application.bot.send_message(
+            chat_id=self.config.telegram_chat_id,
+            text=message,
+            reply_markup=self._control_keyboard(),
+        )
 
     def _authorized(self, update: Update) -> bool:
         return bool(
@@ -29,8 +66,9 @@ class TelegramBot:
         if not self._authorized(update) or not update.message:
             return
         await update.message.reply_text(
-            "Quotex 5-minute signal bot is running in read-only mode. "
-            "It never places trades. Use /status to check signal limits."
+            "Quotex OTC 5-minute signal bot is running in read-only mode. "
+            "It never places trades. Use the buttons below to pause or resume signals.",
+            reply_markup=self._control_keyboard(),
         )
 
     async def status(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -38,11 +76,43 @@ class TelegramBot:
             return
         allowed, reason = self.store.can_signal(datetime.now(self.timezone))
         state = (
-            "waiting for signal result"
+            "signals paused"
+            if not self.store.signals_enabled()
+            else "waiting for signal result"
             if self.store.has_pending_signal()
             else "ready" if allowed else reason.lower()
         )
-        await update.message.reply_text(f"Bot status: {state}.")
+        await update.message.reply_text(
+            f"Bot status: {state}.", reply_markup=self._control_keyboard()
+        )
+
+    async def stop(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        if not self._authorized(update) or not update.effective_message:
+            return
+        self.store.set_signals_enabled(False)
+        await update.effective_message.reply_text(
+            "Signal searching and posting paused. Existing result buttons still work.",
+            reply_markup=self._control_keyboard(),
+        )
+
+    async def resume(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        if not self._authorized(update) or not update.effective_message:
+            return
+        self.store.set_signals_enabled(True)
+        await update.effective_message.reply_text(
+            "Signal searching resumed.", reply_markup=self._control_keyboard()
+        )
+
+    async def control_button(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        if not self._authorized(update) or not update.effective_message:
+            return
+        text = update.effective_message.text
+        if text == "⏹ Stop signals":
+            await self.stop(update, context)
+        elif text == "▶️ Resume signals":
+            await self.resume(update, context)
 
     async def send_signal(self, signal: Signal) -> str:
         signal_id = self.store.register_signal(signal)

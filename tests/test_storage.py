@@ -40,6 +40,13 @@ class StoreTests(unittest.TestCase):
         self.assertFalse(allowed)
         self.assertEqual(reason, "Daily win target reached")
 
+    def test_manual_pause_persists_until_resumed(self) -> None:
+        self.assertTrue(self.store.signals_enabled())
+        self.store.set_signals_enabled(False)
+        self.assertFalse(self.store.signals_enabled())
+        self.store.set_signals_enabled(True)
+        self.assertTrue(self.store.signals_enabled())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -84,6 +84,17 @@ class Store:
                 "SELECT 1 FROM signals WHERE outcome IS NULL LIMIT 1"
             ).fetchone() is not None
 
+    def signals_enabled(self) -> bool:
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT value FROM state WHERE key = 'signals_enabled'"
+            ).fetchone()
+        return row is None or row["value"] == "1"
+
+    def set_signals_enabled(self, enabled: bool) -> None:
+        with self._connect() as db:
+            self._set(db, "signals_enabled", "1" if enabled else "0")
+
     def last_signal_at(self, pair: str) -> int | None:
         with self._connect() as db:
             row = db.execute(
