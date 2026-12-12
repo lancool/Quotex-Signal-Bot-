@@ -5,31 +5,49 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from qxsignal.models import Candle
-from qxsignal.otcharts_feed import FeedError, OTChartsFeed, SYMBOLS, VENUE
-from qxsignal.strategy import PAIRS
+from qxsignal.otcharts_feed import (
+    FeedError,
+    OTChartsFeed,
+    PairOption,
+    SYMBOL_PATTERN,
+    VENUE,
+)
 
 
 class OTChartsFeedTests(unittest.TestCase):
     def setUp(self) -> None:
         self.feed = OTChartsFeed("test-key")
-        self.pair = PAIRS[0]
-        self.symbol = SYMBOLS[self.pair]
+        self.pair = "EUR/USD OTC"
+        self.symbol = "EURUSD_otc"
 
-    def test_uses_correct_quotex_otc_symbols_and_five_minute_book(self) -> None:
-        self.assertEqual(self.symbol, "EURUSD_otc")
-        self.assertEqual(SYMBOLS[PAIRS[1]], "GBPUSD_otc")
-        self.assertEqual(len(SYMBOLS), 5)
+    def test_symbol_format_accepts_quotex_otc_currency_pairs(self) -> None:
+        self.assertIsNotNone(SYMBOL_PATTERN.fullmatch("EURUSD_otc"))
+        self.assertIsNotNone(SYMBOL_PATTERN.fullmatch("BTCUSD_otc"))
+        self.assertIsNone(SYMBOL_PATTERN.fullmatch("EURUSD"))
         self.assertEqual(VENUE, "quotex")
 
-    def test_discovers_only_whitelisted_otc_symbols_from_the_free_book(self) -> None:
+    def test_discovers_available_currency_otc_pairs_and_excludes_crypto(self) -> None:
         rows = [
-            SimpleNamespace(symbol=SYMBOLS[pair], is_otc=True, open=True)
-            for pair in PAIRS
-            if pair != PAIRS[3]
+            SimpleNamespace(symbol="EURUSD_otc", is_otc=True, open=True),
+            SimpleNamespace(symbol="GBPJPY_otc", is_otc=True, open=True),
+            SimpleNamespace(symbol="BTCUSD_otc", is_otc=True, open=True),
         ]
         with patch.object(self.feed.client, "symbols", return_value=rows):
-            supported = asyncio.run(self.feed.load_supported_pairs())
-        self.assertEqual(supported, set(PAIRS) - {PAIRS[3]})
+            supported = asyncio.run(self.feed.available_pairs())
+        self.assertEqual(
+            supported,
+            [
+                PairOption("EURUSD_otc", "EUR/USD OTC", True),
+                PairOption("GBPJPY_otc", "GBP/JPY OTC", True),
+            ],
+        )
+
+    def test_empty_pair_catalogue_is_cached(self) -> None:
+        with patch.object(self.feed.client, "symbols", return_value=[]) as request:
+            self.assertEqual(asyncio.run(self.feed.available_pairs()), [])
+            self.assertFalse(self.feed.pair_options_need_refresh)
+            self.assertEqual(asyncio.run(self.feed.available_pairs()), [])
+        request.assert_called_once_with(VENUE)
 
     def test_requests_recent_five_minute_candles_from_otcharts(self) -> None:
         now = int(time.time())
@@ -44,9 +62,9 @@ class OTChartsFeedTests(unittest.TestCase):
             for i in range(120)
         ]
         with patch.object(self.feed.client, "candles", return_value=rows) as request:
-            candles = asyncio.run(self.feed.candles(self.pair))
+            candles = asyncio.run(self.feed.candles(self.symbol))
         request.assert_called_once_with(
-            "quotex", "EURUSD_otc", tf=300, limit=120
+            "quotex", self.symbol, tf=300, limit=120
         )
         self.assertGreaterEqual(len(candles), 70)
         self.assertTrue(all(candle.timestamp + 300 <= now for candle in candles))
@@ -61,7 +79,7 @@ class OTChartsFeedTests(unittest.TestCase):
         )
         with patch.object(self.feed.client, "candles", return_value=[old_row] * 100):
             with self.assertRaises(FeedError):
-                asyncio.run(self.feed.candles(self.pair))
+                asyncio.run(self.feed.candles(self.symbol))
 
 
 if __name__ == "__main__":

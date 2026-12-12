@@ -2,48 +2,59 @@
 
 The bot fetches recent Quotex OTC 5-minute candles from OTCharts on demand. It never uses a Quotex SSID, creates live streams, or places trades. OTCharts is independent of Quotex and is not an official broker API.
 
-The strategy checks EUR/USD OTC, GBP/USD OTC, USD/JPY OTC, EUR/JPY OTC, and AUD/USD OTC. It requires the pair to be listed and open in the provider's Quotex book, a manually confirmed payout of at least 80%, ADX above 25, all four signal checks, fresh closed 5-minute candles, and no USD news blackout. Because the free OTCharts tier does not include payouts, you enter each pair's current payout manually in Telegram; the entry expires after 15 minutes.
+At startup the bot does not assume a hardcoded watchlist. Use `/pairs` to fetch the forex OTC symbols currently exposed and open in your OTCharts Quotex book, then `/select 1 2 3` to choose up to five. Crypto and non-FX instruments are filtered out. Pair discovery is cached for 15 minutes; `/pairs refresh` forces a fresh provider lookup and consumes an API request.
 
-## Free-tier API usage
+The bot requires closed 5-minute candles, a manually confirmed payout of at least 80%, ADX above 25, all four signal checks, and no USD news blackout. Since the free OTCharts tier does not include payout percentages, manually enter a selected pair's current payout with `/payout EURUSD_otc 85`. The entry expires after 15 minutes. If a pair is closed, absent from the provider book, lacks enough candles, or has stale data, the bot skips it.
 
-One `/scan` uses at most one candle request per eligible pair (up to five); the bot first checks the provider's remaining quota and does not fetch candles if fewer requests remain than needed. The first scan also uses one request to discover which symbols the selected provider book exposes. Scans are limited to once every five minutes to match the candle interval and avoid spending calls on unchanged candles. A 200-request allowance is therefore at most 40 full five-pair scans, less the initial symbol lookup and any failed requests. Set payouts only for pairs you want checked. `/status` and `/payouts` do not fetch candles.
+## API request budget
 
-Use the OTCharts `quotex` venue with symbols such as `EURUSD_otc` (not the generic `otc` venue). The bot intentionally uses `tf=300` for five-minute candles. It evaluates recent candle history—not live streaming—and skips a pair if the selected book doesn't list it or its history is missing or stale. In particular, the free tier may not include every pair from the bot's whitelist.
+Each `/scan` uses at most one candle request per selected eligible pair (up to five). The bot checks remaining quota before candle requests and scans are limited to once every five minutes. The first pair discovery uses one additional request; `/pairs refresh` can use another. `/usage`, `/payouts`, and `/status` do not consume candle quota according to OTCharts' current docs. A 200-request trial therefore supports at most about 40 full five-pair scans, fewer if you refresh the catalogue or requests fail. Select and set payouts only for pairs you want checked.
 
-## Run locally on Android (Termux)
+The bot uses the OTCharts `quotex` venue and symbols such as `EURUSD_otc`, with `tf=300` (seconds) for five-minute candles. It does not use a live stream.
 
-Install Termux from a trusted source, then run:
+## Files needed on your server
+
+Copy the `qxsignal/` package directory, `requirements.txt`, and `.env.example`. Create your own `.env` from `.env.example`; do not upload, publish, or commit your real `.env`.
+
+Required environment variables:
+
+```env
+TELEGRAM_BOT_TOKEN=
+TELEGRAM_CHAT_ID=
+OTCHARTS_API_KEY=
+```
+
+Optional settings are `NEWS_CALENDAR_URL`, `DATABASE_PATH`, `TRADE_AMOUNT` (default `$1`), and `TIMEZONE` (default `Africa/Harare`). Keep the OTCharts and Telegram tokens private. If any token has been exposed, revoke it and issue a replacement.
+
+## Install and start
+
+From the project directory on your server:
 
 ```sh
-pkg update
-pkg install python git
-git clone https://github.com/lancool/Quotex-Signal-Bot-.git
-cd Quotex-Signal-Bot-
-python -m venv .venv
+python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env
-```
-
-Edit `.env` with your Telegram bot token, numeric Telegram chat ID, and OTCharts API key. Keep it private; `.env` is ignored by git. Start the bot:
-
-```sh
+# Edit .env and enter your three required values.
 python -m qxsignal
 ```
 
-To keep it running while Termux is in the background, Android may need battery optimization disabled for Termux. The bot stores signal, payout, and pause state in `signals.sqlite3` in the project directory.
+The bot stores selected pairs, manual payouts, signal outcomes, and pause state in SQLite. Set `DATABASE_PATH` to a persistent local path if you want to choose it explicitly.
 
 ## Telegram commands
 
-- `/start` — show the persistent **Stop signals** and **Resume signals** buttons.
-- `/stop` or **Stop signals** — stop scanning and signal posting.
+- `/pairs` — show currently open forex OTC pairs in the provider's Quotex book.
+- `/pairs refresh` — refresh the list; this may use one API request.
+- `/select 1 2 3` — choose up to five pairs from the displayed list. You may also pass symbols, for example `/select EURUSD_otc GBPJPY_otc`.
+- `/payout EURUSD_otc 85` — record the pair's current payout for 15 minutes.
+- `/payouts` — see payouts configured for selected pairs and their expiry.
+- `/usage` — view OTCharts plan and remaining API calls (quota/status lookup does not use a candle call).
+- `/scan` — manually scan selected pairs with a valid payout; only the highest-ADX 4/4 setup is sent.
+- `/stop` or **Stop signals** — stop searching and posting.
 - `/resume` or **Resume signals** — allow scans again.
-- `/payout EURUSD_otc 85` — record the current pair payout (valid for 15 minutes).
-- `/payouts` — see which payouts are set and still valid.
-- `/scan` — manually scan the pairs with valid payouts. A scan checks eligible pairs one at a time and sends only the highest-ADX 4/4 signal.
 - `/status` — check pause/risk-limit state.
 
-Signal messages keep their **Next** button for reporting results. The existing one-gale, daily signal/win/loss, and cooldown rules remain in force. Signal outcomes are user-reported; the bot cannot know whether a trade was placed or settled. Binary options are high risk; signals are not a guarantee of results.
+Signal messages keep their **Next** button for reporting results. One-gale, daily signal/win/loss, and cooldown rules remain in force. Signal outcomes are user-reported; the bot cannot know whether a trade was placed or settled. Binary options are high risk; signals are not a guarantee of results.
 
 ## Tests
 

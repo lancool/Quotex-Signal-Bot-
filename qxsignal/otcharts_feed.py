@@ -2,18 +2,37 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
+from dataclasses import dataclass
 from typing import Any
 
 from otcharts import Client
 
 from .models import Candle
-from .strategy import PAIRS
 
 VENUE = "quotex"
 TIMEFRAME = 300
-SYMBOLS = {pair: pair.replace("/", "").replace(" OTC", "") + "_otc" for pair in PAIRS}
+SYMBOL_PATTERN = re.compile(r"^([A-Z]{3})([A-Z]{3})_otc$")
+CURRENCY_CODES = {
+    "AED", "ARS", "AUD", "BDT", "BGN", "BHD", "BND", "BOB", "BRL", "BWP",
+    "BYN", "CAD", "CHF", "CLP", "CNY", "COP", "CRC", "CZK", "DKK", "DOP",
+    "DZD", "EGP", "EUR", "FJD", "GBP", "GEL", "GHS", "HKD", "HRK", "HUF",
+    "IDR", "ILS", "INR", "IQD", "IRR", "ISK", "JOD", "JPY", "KES", "KGS",
+    "KHR", "KRW", "KWD", "KZT", "LAK", "LBP", "LKR", "MAD", "MDL", "MGA",
+    "MKD", "MMK", "MNT", "MOP", "MUR", "MVR", "MXN", "MYR", "NAD", "NGN",
+    "NOK", "NPR", "NZD", "OMR", "PEN", "PHP", "PKR", "PLN", "QAR", "RON",
+    "RSD", "RUB", "SAR", "SEK", "SGD", "THB", "TND", "TRY", "TWD", "TZS",
+    "UAH", "UGX", "USD", "UYU", "UZS", "VND", "XAF", "XOF", "ZAR", "ZMW",
+}
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class PairOption:
+    symbol: str
+    label: str
+    is_open: bool
 
 
 class FeedError(RuntimeError):
@@ -25,28 +44,54 @@ class OTChartsFeed:
 
     def __init__(self, api_key: str) -> None:
         self.client = Client(api_key=api_key)
-        self.supported_pairs: set[str] | None = None
+        self._pair_options: list[PairOption] = []
+        self._pair_options_updated = 0.0
 
-    async def load_supported_pairs(self) -> set[str]:
+    @property
+    def pair_options_need_refresh(self) -> bool:
+        return (
+            self._pair_options_updated == 0
+            or time.monotonic() - self._pair_options_updated >= 900
+        )
+
+    async def available_pairs(self, refresh: bool = False) -> list[PairOption]:
+        if (
+            self._pair_options_updated
+            and not refresh
+            and time.monotonic() - self._pair_options_updated < 900
+        ):
+            return list(self._pair_options)
         try:
             rows = await asyncio.to_thread(self.client.symbols, VENUE)
         except Exception as error:
             raise FeedError(
                 f"Could not load OTCharts Quotex symbols ({type(error).__name__})"
             ) from error
-        self.supported_pairs = {
-            pair
-            for pair in PAIRS
-            if any(
-                item.symbol == SYMBOLS[pair]
-                and item.is_otc is True
-                and item.open is True
-                for item in rows
+        options = []
+        seen = set()
+        for item in rows:
+            symbol = str(item.symbol)
+            match = SYMBOL_PATTERN.fullmatch(symbol)
+            if (
+                not match
+                or match.group(1) not in CURRENCY_CODES
+                or match.group(2) not in CURRENCY_CODES
+                or match.group(1) == match.group(2)
+                or item.is_otc is not True
+                or symbol in seen
+            ):
+                continue
+            options.append(
+                PairOption(
+                    symbol=symbol,
+                    label=f"{match.group(1)}/{match.group(2)} OTC",
+                    is_open=item.open is True,
+                )
             )
-        }
-        if not self.supported_pairs:
-            raise FeedError("OTCharts account has no whitelisted Quotex OTC symbols")
-        return self.supported_pairs
+            seen.add(symbol)
+        self._pair_options = sorted(options, key=lambda option: option.symbol)
+        self._pair_options_updated = time.monotonic()
+        return list(self._pair_options)
 
     async def usage(self) -> Any:
         try:
@@ -54,8 +99,7 @@ class OTChartsFeed:
         except Exception as error:
             raise FeedError(f"Could not check OTCharts quota ({type(error).__name__})") from error
 
-    async def candles(self, pair: str) -> list[Candle]:
-        symbol = SYMBOLS[pair]
+    async def candles(self, symbol: str) -> list[Candle]:
         try:
             rows = await asyncio.to_thread(
                 self.client.candles,

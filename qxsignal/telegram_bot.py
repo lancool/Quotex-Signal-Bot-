@@ -20,8 +20,8 @@ from telegram.ext import (
 
 from .config import Config
 from .models import Signal
+from .otcharts_feed import FeedError, PairOption
 from .storage import Store
-from .strategy import PAIRS
 
 
 class TelegramBot:
@@ -34,14 +34,21 @@ class TelegramBot:
         self.application.add_handler(CommandHandler("stop", self.stop))
         self.application.add_handler(CommandHandler("resume", self.resume))
         self.application.add_handler(CommandHandler("scan", self.scan))
+        self.application.add_handler(CommandHandler("pairs", self.pairs))
+        self.application.add_handler(CommandHandler("select", self.select))
         self.application.add_handler(CommandHandler("payout", self.payout))
         self.application.add_handler(CommandHandler("payouts", self.payouts))
+        self.application.add_handler(CommandHandler("usage", self.usage))
         self.application.add_handler(CallbackQueryHandler(self.callback))
         self.application.add_handler(
             MessageHandler(filters.TEXT & ~filters.COMMAND, self.control_button)
         )
         self.timezone = ZoneInfo(config.timezone)
         self.scan_handler: Callable[[], Awaitable[str]] | None = None
+        self.pair_loader: Callable[[bool], Awaitable[list[PairOption]]] | None = None
+        self.usage_loader: Callable[[], Awaitable[object]] | None = None
+        self.pair_catalog_needs_refresh: Callable[[], bool] | None = None
+        self.available_pairs: list[PairOption] = []
         self.scan_lock = asyncio.Lock()
 
     @staticmethod
@@ -66,6 +73,31 @@ class TelegramBot:
 
     def set_scan_handler(self, handler: Callable[[], Awaitable[str]]) -> None:
         self.scan_handler = handler
+
+    def set_pair_loader(
+        self,
+        loader: Callable[[bool], Awaitable[list[PairOption]]],
+        usage_loader: Callable[[], Awaitable[object]],
+        needs_refresh: Callable[[], bool],
+    ) -> None:
+        self.pair_loader = loader
+        self.usage_loader = usage_loader
+        self.pair_catalog_needs_refresh = needs_refresh
+
+    async def _load_pair_options(self, refresh: bool = False) -> list[PairOption]:
+        if self.pair_loader is None:
+            raise FeedError("Pair catalogue is not ready")
+        needs_request = refresh or (
+            self.pair_catalog_needs_refresh()
+            if self.pair_catalog_needs_refresh
+            else True
+        )
+        if needs_request and self.usage_loader:
+            usage = await self.usage_loader()
+            if usage.remaining < 1:
+                raise FeedError("OTCharts candle/API request quota is empty")
+        self.available_pairs = await self.pair_loader(refresh)
+        return self.available_pairs
 
     def _authorized(self, update: Update) -> bool:
         return bool(
@@ -106,14 +138,85 @@ class TelegramBot:
             reply_markup=self._control_keyboard(),
         )
 
-    @staticmethod
-    def _normalize_pair(value: str) -> str | None:
+    def _find_pair_option(self, value: str) -> PairOption | None:
         normalized = value.upper().replace("/", "").replace("_", "").replace(" ", "")
-        normalized = normalized.removesuffix("OTC")
-        for pair in PAIRS:
-            if normalized == pair.replace("/", "").replace(" OTC", ""):
-                return pair
+        for option in self.available_pairs:
+            if normalized in {
+                option.symbol.upper().replace("/", "").replace("_", "").replace(" ", ""),
+                option.label.upper().replace("/", "").replace("_", "").replace(" ", ""),
+            }:
+                return option
         return None
+
+    async def pairs(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        if not self._authorized(update) or not update.effective_message:
+            return
+        refresh = bool(context.args and context.args[0].lower() == "refresh")
+        try:
+            options = await self._load_pair_options(refresh)
+        except FeedError as error:
+            await update.effective_message.reply_text(f"Could not load OTCharts pairs: {error}")
+            return
+        selected = {item["symbol"] for item in self.store.selected_pairs()}
+        available = [option for option in options if option.is_open]
+        if not available:
+            await update.effective_message.reply_text(
+                "OTCharts did not report any open Quotex forex OTC pairs."
+            )
+            return
+        lines = [
+            f"{index}. {option.label} ({option.symbol})"
+            f"{' — selected' if option.symbol in selected else ''}"
+            for index, option in enumerate(available, 1)
+        ]
+        await update.effective_message.reply_text(
+            "Open forex OTC pairs in your OTCharts Quotex book:\n"
+            + "\n".join(lines)
+            + "\n\nChoose up to five with /select 1 2 3. "
+            "Use /pairs refresh to refresh the provider list."
+        )
+
+    async def select(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        if not self._authorized(update) or not update.effective_message:
+            return
+        try:
+            options = await self._load_pair_options()
+        except FeedError as error:
+            await update.effective_message.reply_text(f"Could not load OTCharts pairs: {error}")
+            return
+        available = [option for option in options if option.is_open]
+        arguments = [
+            part for arg in context.args for part in arg.split(",") if part.strip()
+        ]
+        if not arguments:
+            await update.effective_message.reply_text(
+                "Choose up to five pair numbers/symbols from /pairs, e.g. /select 1 2 3."
+            )
+            return
+        chosen = []
+        for argument in arguments:
+            if argument.isdigit():
+                index = int(argument) - 1
+                option = available[index] if 0 <= index < len(available) else None
+            else:
+                option = self._find_pair_option(argument)
+            if option is None or not option.is_open:
+                await update.effective_message.reply_text(
+                    f"'{argument}' is not an open pair in the current OTCharts list. Use /pairs."
+                )
+                return
+            if option.symbol not in {item.symbol for item in chosen}:
+                chosen.append(option)
+        if len(chosen) > 5:
+            await update.effective_message.reply_text("Choose no more than five pairs.")
+            return
+        selections = [
+            {"label": option.label, "symbol": option.symbol} for option in chosen
+        ]
+        self.store.set_selected_pairs(selections)
+        await update.effective_message.reply_text(
+            "Selected pairs: " + ", ".join(option.label for option in chosen)
+        )
 
     async def payout(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         if not self._authorized(update) or not update.effective_message:
@@ -123,10 +226,11 @@ class TelegramBot:
                 "Set a current payout with: /payout EURUSD_otc 85"
             )
             return
-        pair = self._normalize_pair(context.args[0])
-        if pair is None:
+        option = self._find_pair_option(context.args[0])
+        selected = {item["symbol"]: item["label"] for item in self.store.selected_pairs()}
+        if option is None or option.symbol not in selected:
             await update.effective_message.reply_text(
-                "Unknown pair. Supported OTC pairs: " + ", ".join(PAIRS)
+                "Choose a pair selected in /select and enter it as shown in /pairs."
             )
             return
         try:
@@ -136,6 +240,7 @@ class TelegramBot:
         except ValueError:
             await update.effective_message.reply_text("Payout must be a number from 0 to 100.")
             return
+        pair = selected[option.symbol]
         self.store.set_payout(pair, percentage, datetime.now(self.timezone))
         await update.effective_message.reply_text(
             f"Saved {pair} payout at {percentage:g}% for 15 minutes. "
@@ -147,14 +252,34 @@ class TelegramBot:
             return
         now = datetime.now(self.timezone)
         current = self.store.configured_payouts(now)
+        selections = self.store.selected_pairs()
         lines = [
-            f"{pair}: {current[pair]:g}% (valid)"
-            if pair in current
-            else f"{pair}: not set or expired"
-            for pair in PAIRS
+            f"{item['label']}: {current[item['label']]:g}% (valid)"
+            if item["label"] in current
+            else f"{item['label']}: not set or expired"
+            for item in selections
         ]
+        if not lines:
+            lines = ["No pairs selected. Use /pairs, then /select."]
         await update.effective_message.reply_text(
             "Manual payouts expire after 15 minutes:\n" + "\n".join(lines)
+        )
+
+    async def usage(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        if not self._authorized(update) or not update.effective_message:
+            return
+        if self.usage_loader is None:
+            await update.effective_message.reply_text("OTCharts quota information is unavailable.")
+            return
+        try:
+            usage = await self.usage_loader()
+        except FeedError as error:
+            await update.effective_message.reply_text(f"Could not check OTCharts quota: {error}")
+            return
+        await update.effective_message.reply_text(
+            f"OTCharts plan: {usage.plan_name or usage.plan}\n"
+            f"Requests used: {usage.used}/{usage.quota} per {usage.per}\n"
+            f"Requests remaining: {usage.remaining}"
         )
 
     async def scan(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:

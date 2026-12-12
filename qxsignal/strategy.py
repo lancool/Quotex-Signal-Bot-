@@ -6,14 +6,6 @@ from math import isfinite
 from .indicators import adx_values, atr_values, bollinger, ema, macd_histogram, rsi
 from .models import Candle
 
-PAIRS = (
-    "EUR/USD OTC",
-    "GBP/USD OTC",
-    "USD/JPY OTC",
-    "EUR/JPY OTC",
-    "AUD/USD OTC",
-)
-
 
 @dataclass(frozen=True)
 class Evaluation:

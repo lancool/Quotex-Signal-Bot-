@@ -8,7 +8,7 @@ from .models import Signal
 from .news import NewsCalendar
 from .otcharts_feed import FeedError, OTChartsFeed
 from .storage import Store
-from .strategy import PAIRS, evaluate
+from .strategy import evaluate
 from .telegram_bot import TelegramBot
 
 logging.basicConfig(
@@ -43,15 +43,31 @@ async def scan(
         wait_seconds = SCAN_COOLDOWN_SECONDS - (int(now.timestamp()) - last_scan)
         return f"Scan cooldown active; try again in {wait_seconds} seconds."
 
+    selected_pairs = store.selected_pairs()
+    if not selected_pairs:
+        return "Select your pairs first: use /pairs, then /select 1 2 3."
     current_payouts = store.configured_payouts(now)
+    payout_eligible_pairs = [
+        item
+        for item in selected_pairs
+        if current_payouts.get(item["label"], 0) >= 80
+    ]
+    if not payout_eligible_pairs:
+        return (
+            "NO SIGNAL - no selected pair has a current payout at or above 80%. "
+            "Set values with /payout EURUSD_otc 85, then check /payouts."
+        )
     eligible_pairs = [
-        pair for pair in PAIRS
-        if current_payouts.get(pair, 0) >= 80
+        item
+        for item in payout_eligible_pairs
+        if not store.pair_blocked(item["label"], now)
+        and not store.cooldown_active(item["label"], now)
+        and (not store.gale_pair() or store.gale_pair() == item["label"])
     ]
     if not eligible_pairs:
         return (
-            "NO SIGNAL - no current payouts at or above 80%. Set current values with "
-            "/payout EURUSD_otc 85, then check /payouts."
+            "NO SIGNAL - no selected pair is eligible. Check payouts, cooldowns, "
+            "and pair pauses with /payouts and /status."
         )
 
     try:
@@ -66,7 +82,7 @@ async def scan(
     except FeedError as error:
         logger.warning("%s", error)
         return "NO SIGNAL - could not verify OTCharts API quota."
-    symbols_request = feed.supported_pairs is None
+    symbols_request = feed.pair_options_need_refresh
     if symbols_request and usage.remaining < 1:
         return (
             f"NO SIGNAL - OTCharts quota has {usage.remaining} requests left; "
@@ -75,23 +91,30 @@ async def scan(
     if not store.signals_enabled():
         return "Scan stopped; signal searching is paused."
 
-    store.record_scan_attempt(now)
     requests_attempted = int(symbols_request)
+    if symbols_request:
+        store.record_scan_attempt(now)
     try:
-        supported_pairs = (
-            await feed.load_supported_pairs()
-            if symbols_request
-            else feed.supported_pairs or set()
-        )
+        options = await feed.available_pairs()
     except FeedError as error:
         logger.warning("%s", error)
-        return "NO SIGNAL - OTCharts did not return the Quotex OTC symbol list."
-    unavailable_pairs = [pair for pair in eligible_pairs if pair not in supported_pairs]
-    eligible_pairs = [pair for pair in eligible_pairs if pair in supported_pairs]
+        return "NO SIGNAL - OTCharts did not return its Quotex forex OTC list."
+    available_by_symbol = {
+        option.symbol: option for option in options if option.is_open
+    }
+    unavailable_pairs = [
+        item["label"]
+        for item in eligible_pairs
+        if item["symbol"] not in available_by_symbol
+    ]
+    eligible_pairs = [
+        item for item in eligible_pairs
+        if item["symbol"] in available_by_symbol
+    ]
     if not eligible_pairs:
         unavailable = ", ".join(unavailable_pairs) or "all configured pairs"
         return (
-            f"NO SIGNAL - your OTCharts book does not list: {unavailable}. "
+            f"NO SIGNAL - these selected pairs are not currently open in OTCharts: {unavailable}. "
             f"Symbol discovery used {requests_attempted} request."
         )
 
@@ -107,17 +130,18 @@ async def scan(
             f"Symbol discovery used {requests_attempted} request."
         )
 
+    if not store.signals_enabled():
+        return "Scan stopped; signal searching is paused."
+    if not symbols_request:
+        store.record_scan_attempt(now)
     candidates = []
-    for pair in eligible_pairs:
+    for selected in eligible_pairs:
+        pair = selected["label"]
         if not store.signals_enabled():
             return "Scan stopped; signal searching is paused."
-        if store.pair_blocked(pair, now) or store.cooldown_active(pair, now):
-            continue
-        if store.gale_pair() and store.gale_pair() != pair:
-            continue
         requests_attempted += 1
         try:
-            candles = await feed.candles(pair)
+            candles = await feed.candles(selected["symbol"])
         except FeedError as error:
             logger.warning("%s", error)
             continue
@@ -187,6 +211,11 @@ async def run() -> None:
     feed = OTChartsFeed(config.otcharts_api_key)
     bot = TelegramBot(config, store)
     bot.set_scan_handler(lambda: scan(feed, bot, store, news, config))
+    bot.set_pair_loader(
+        feed.available_pairs,
+        feed.usage,
+        lambda: feed.pair_options_need_refresh,
+    )
 
     await bot.application.initialize()
     await bot.application.start()

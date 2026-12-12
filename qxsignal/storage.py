@@ -1,3 +1,4 @@
+import json
 import sqlite3
 import uuid
 from contextlib import contextmanager
@@ -99,6 +100,31 @@ class Store:
     def set_signals_enabled(self, enabled: bool) -> None:
         with self._connect() as db:
             self._set(db, "signals_enabled", "1" if enabled else "0")
+
+    def selected_pairs(self) -> list[dict[str, str]]:
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT value FROM state WHERE key = 'selected_pairs'"
+            ).fetchone()
+        if row is None:
+            return []
+        selections = json.loads(row["value"])
+        if not isinstance(selections, list):
+            raise ValueError("Saved pair selection has invalid format")
+        return [
+            {"label": str(item["label"]), "symbol": str(item["symbol"])}
+            for item in selections
+        ]
+
+    def set_selected_pairs(self, selections: list[dict[str, str]]) -> None:
+        if len(selections) > 5:
+            raise ValueError("You can select up to five pairs")
+        symbols = [item["symbol"] for item in selections]
+        if len(symbols) != len(set(symbols)):
+            raise ValueError("Duplicate pairs are not allowed")
+        value = json.dumps(selections, separators=(",", ":"))
+        with self._connect() as db:
+            self._set(db, "selected_pairs", value)
 
     def set_payout(self, pair: str, percentage: float, now: datetime) -> None:
         if not 0 <= percentage <= 100:
