@@ -2,9 +2,7 @@ import math
 import unittest
 from unittest.mock import patch
 
-from qxsignal.indicators import adx_values, atr_values, macd_histogram, rsi
-from qxsignal.models import Candle
-from qxsignal.strategy import evaluate
+from qxbot import Candle, adx_values, atr_values, evaluate, macd_histogram, rsi
 
 
 class IndicatorTests(unittest.TestCase):
@@ -46,24 +44,24 @@ class IndicatorTests(unittest.TestCase):
         atr[-1] = 2.0
         adx = [30.0] * n
         with (
-            patch("qxsignal.strategy.ema", side_effect=[fast, slow]),
-            patch("qxsignal.strategy.rsi", return_value=rsi_values),
-            patch("qxsignal.strategy.macd_histogram", return_value=macd_values),
-            patch("qxsignal.strategy.bollinger", return_value=bands),
-            patch("qxsignal.strategy.atr_values", return_value=atr),
-            patch("qxsignal.strategy.adx_values", return_value=adx),
+            patch("qxbot.ema", side_effect=[fast, slow]),
+            patch("qxbot.rsi", return_value=rsi_values),
+            patch("qxbot.macd_histogram", return_value=macd_values),
+            patch("qxbot.bollinger", return_value=bands),
+            patch("qxbot.atr_values", return_value=atr),
+            patch("qxbot.adx_values", return_value=adx),
         ):
             result = evaluate(candles)
         self.assertEqual((result.direction, result.score), ("BUY", 4))
 
         rsi_values[-1] = 61
         with (
-            patch("qxsignal.strategy.ema", side_effect=[fast, slow]),
-            patch("qxsignal.strategy.rsi", return_value=rsi_values),
-            patch("qxsignal.strategy.macd_histogram", return_value=macd_values),
-            patch("qxsignal.strategy.bollinger", return_value=bands),
-            patch("qxsignal.strategy.atr_values", return_value=atr),
-            patch("qxsignal.strategy.adx_values", return_value=adx),
+            patch("qxbot.ema", side_effect=[fast, slow]),
+            patch("qxbot.rsi", return_value=rsi_values),
+            patch("qxbot.macd_histogram", return_value=macd_values),
+            patch("qxbot.bollinger", return_value=bands),
+            patch("qxbot.atr_values", return_value=atr),
+            patch("qxbot.adx_values", return_value=adx),
         ):
             result = evaluate(candles)
         self.assertIsNone(result.direction)

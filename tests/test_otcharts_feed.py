@@ -4,8 +4,8 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from qxsignal.models import Candle
-from qxsignal.otcharts_feed import (
+from qxbot import (
+    Candle,
     FeedError,
     OTChartsFeed,
     PairOption,

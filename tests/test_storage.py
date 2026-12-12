@@ -5,10 +5,7 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-from qxsignal.models import Candle, Signal
-from qxsignal.otcharts_feed import PairOption
-from qxsignal.storage import Store
-from qxsignal.telegram_bot import TelegramBot
+from qxbot import Candle, PairOption, Signal, Store, TelegramBot
 
 
 class StoreTests(unittest.TestCase):

@@ -4,10 +4,7 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-from qxsignal.config import Config
-from qxsignal.__main__ import SCAN_COOLDOWN_SECONDS, scan
-from qxsignal.models import Candle
-from qxsignal.storage import Store
+from qxbot import SCAN_COOLDOWN_SECONDS, Candle, Config, Store, scan
 
 
 class ManualScanTests(unittest.IsolatedAsyncioTestCase):

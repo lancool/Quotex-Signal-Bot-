@@ -2,7 +2,7 @@
 
 The bot fetches recent Quotex OTC 5-minute candles from OTCharts on demand. It never uses a Quotex SSID, creates live streams, or places trades. OTCharts is independent of Quotex and is not an official broker API.
 
-At startup the bot does not assume a hardcoded watchlist. Use `/pairs` to fetch the forex OTC symbols currently exposed and open in your OTCharts Quotex book, then `/select 1 2 3` to choose up to five. BTC/USD OTC is also supported if OTCharts lists it; other crypto and non-FX instruments are filtered out. Pair discovery is cached for 15 minutes; `/pairs refresh` forces a fresh provider lookup and consumes an API request.
+At startup the bot does not assume a hardcoded watchlist. Use `/pairs` to fetch the supported OTC symbols currently exposed and open in your OTCharts Quotex book, then `/select 1 2 3` to choose up to five. Forex pairs and BTC/USD OTC are supported if OTCharts lists them; other crypto and non-FX instruments are filtered out. Pair discovery is cached for 15 minutes; `/pairs refresh` forces a fresh provider lookup and consumes an API request.
 
 The bot requires closed 5-minute candles, a manually confirmed payout of at least 80%, ADX above 25, all four signal checks, and no USD news blackout. Since the free OTCharts tier does not include payout percentages, manually enter a selected pair's current payout with `/payout EURUSD_otc 85`. The entry expires after 15 minutes. If a pair is closed, absent from the provider book, lacks enough candles, or has stale data, the bot skips it.
 
@@ -14,7 +14,7 @@ The bot uses the OTCharts `quotex` venue and symbols such as `EURUSD_otc`, with 
 
 ## Files needed on your server
 
-Copy the `qxsignal/` package directory, `requirements.txt`, and `.env.example`. Create your own `.env` from `.env.example`; do not upload, publish, or commit your real `.env`.
+Copy `qxbot.py`, `requirements.txt`, and `.env.example`. Create your own `.env` from `.env.example`; do not upload, publish, or commit your real `.env`.
 
 Required environment variables:
 
@@ -36,14 +36,14 @@ source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env
 # Edit .env and enter your three required values.
-python -m qxsignal
+python qxbot.py
 ```
 
 The bot stores selected pairs, manual payouts, signal outcomes, and pause state in SQLite. Set `DATABASE_PATH` to a persistent local path if you want to choose it explicitly.
 
 ## Telegram commands
 
-- `/pairs` — show currently open forex OTC pairs in the provider's Quotex book.
+- `/pairs` — show currently open supported OTC pairs in the provider's Quotex book.
 - `/pairs refresh` — refresh the list; this may use one API request.
 - `/select 1 2 3` — choose up to five pairs from the displayed list. You may also pass symbols, for example `/select EURUSD_otc GBPJPY_otc`.
 - `/payout EURUSD_otc 85` — record the pair's current payout for 15 minutes.
