@@ -464,7 +464,12 @@ class OTChartsFeed:
         try:
             return await asyncio.to_thread(self.client.usage)
         except Exception as error:
-            raise FeedError(f"Could not check OTCharts quota ({type(error).__name__})") from error
+            detail = str(error).replace(self.client.api_key, "[redacted]")
+            status = getattr(error, "status", None)
+            status_text = f"HTTP {status}: " if status else ""
+            raise FeedError(
+                f"Could not check OTCharts quota ({status_text}{detail or type(error).__name__})"
+            ) from error
 
     async def candles(self, symbol: str) -> list[Candle]:
         try:

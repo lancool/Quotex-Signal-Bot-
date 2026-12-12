@@ -12,6 +12,7 @@ from qxbot import (
     SYMBOL_PATTERN,
     VENUE,
 )
+from otcharts import PlanError
 
 
 class OTChartsFeedTests(unittest.TestCase):
@@ -51,6 +52,16 @@ class OTChartsFeedTests(unittest.TestCase):
             self.assertFalse(self.feed.pair_options_need_refresh)
             self.assertEqual(asyncio.run(self.feed.available_pairs()), [])
         request.assert_called_once_with(VENUE)
+
+    def test_usage_error_keeps_provider_reason_without_exposing_api_key(self) -> None:
+        self.feed.client.api_key = "private-test-key"
+        refusal = PlanError("No API plan is active", 402)
+        with patch.object(self.feed.client, "usage", side_effect=refusal):
+            with self.assertRaises(FeedError) as raised:
+                asyncio.run(self.feed.usage())
+        self.assertIn("HTTP 402", str(raised.exception))
+        self.assertIn("No API plan is active", str(raised.exception))
+        self.assertNotIn("private-test-key", str(raised.exception))
 
     def test_requests_recent_five_minute_candles_from_otcharts(self) -> None:
         now = int(time.time())
