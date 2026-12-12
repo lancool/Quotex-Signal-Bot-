@@ -1,4 +1,6 @@
+import asyncio
 from datetime import datetime, timedelta
+from typing import Awaitable, Callable
 from zoneinfo import ZoneInfo
 
 from telegram import (
@@ -19,6 +21,7 @@ from telegram.ext import (
 from .config import Config
 from .models import Signal
 from .storage import Store
+from .strategy import PAIRS
 
 
 class TelegramBot:
@@ -30,11 +33,16 @@ class TelegramBot:
         self.application.add_handler(CommandHandler("status", self.status))
         self.application.add_handler(CommandHandler("stop", self.stop))
         self.application.add_handler(CommandHandler("resume", self.resume))
+        self.application.add_handler(CommandHandler("scan", self.scan))
+        self.application.add_handler(CommandHandler("payout", self.payout))
+        self.application.add_handler(CommandHandler("payouts", self.payouts))
         self.application.add_handler(CallbackQueryHandler(self.callback))
         self.application.add_handler(
             MessageHandler(filters.TEXT & ~filters.COMMAND, self.control_button)
         )
         self.timezone = ZoneInfo(config.timezone)
+        self.scan_handler: Callable[[], Awaitable[str]] | None = None
+        self.scan_lock = asyncio.Lock()
 
     @staticmethod
     def _control_keyboard() -> ReplyKeyboardMarkup:
@@ -55,6 +63,9 @@ class TelegramBot:
             text=message,
             reply_markup=self._control_keyboard(),
         )
+
+    def set_scan_handler(self, handler: Callable[[], Awaitable[str]]) -> None:
+        self.scan_handler = handler
 
     def _authorized(self, update: Update) -> bool:
         return bool(
@@ -95,6 +106,76 @@ class TelegramBot:
             reply_markup=self._control_keyboard(),
         )
 
+    @staticmethod
+    def _normalize_pair(value: str) -> str | None:
+        normalized = value.upper().replace("/", "").replace("_", "").replace(" ", "")
+        normalized = normalized.removesuffix("OTC")
+        for pair in PAIRS:
+            if normalized == pair.replace("/", "").replace(" OTC", ""):
+                return pair
+        return None
+
+    async def payout(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        if not self._authorized(update) or not update.effective_message:
+            return
+        if len(context.args) != 2:
+            await update.effective_message.reply_text(
+                "Set a current payout with: /payout EURUSD_otc 85"
+            )
+            return
+        pair = self._normalize_pair(context.args[0])
+        if pair is None:
+            await update.effective_message.reply_text(
+                "Unknown pair. Supported OTC pairs: " + ", ".join(PAIRS)
+            )
+            return
+        try:
+            percentage = float(context.args[1].removesuffix("%"))
+            if not 0 <= percentage <= 100:
+                raise ValueError
+        except ValueError:
+            await update.effective_message.reply_text("Payout must be a number from 0 to 100.")
+            return
+        self.store.set_payout(pair, percentage, datetime.now(self.timezone))
+        await update.effective_message.reply_text(
+            f"Saved {pair} payout at {percentage:g}% for 15 minutes. "
+            "Verify it against the current Quotex payout before scanning."
+        )
+
+    async def payouts(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        if not self._authorized(update) or not update.effective_message:
+            return
+        now = datetime.now(self.timezone)
+        current = self.store.configured_payouts(now)
+        lines = [
+            f"{pair}: {current[pair]:g}% (valid)"
+            if pair in current
+            else f"{pair}: not set or expired"
+            for pair in PAIRS
+        ]
+        await update.effective_message.reply_text(
+            "Manual payouts expire after 15 minutes:\n" + "\n".join(lines)
+        )
+
+    async def scan(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        if not self._authorized(update) or not update.effective_message:
+            return
+        if not self.store.signals_enabled():
+            await update.effective_message.reply_text("Signals are paused. Use Resume signals first.")
+            return
+        if self.scan_handler is None:
+            await update.effective_message.reply_text("Scanner is not ready yet.")
+            return
+        if self.scan_lock.locked():
+            await update.effective_message.reply_text("A scan is already running.")
+            return
+        async with self.scan_lock:
+            await update.effective_message.reply_text(
+                "Checking current closed 5-minute candles. Each eligible pair uses one API call."
+            )
+            result = await self.scan_handler()
+            await update.effective_message.reply_text(result)
+
     async def resume(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         if not self._authorized(update) or not update.effective_message:
             return
@@ -130,7 +211,8 @@ class TelegramBot:
             f"💹 {signal.pair} | {local_time:%H:%M} | {signal.direction} {direction_icon}\n\n"
             f"⏱️ EXPIRY: {expiry:%H:%M} (5 MIN){gale_line}\n\n"
             f"💯 SCORE {signal.score}/4 ¦ ADX {signal.adx:.1f} ¦ ATRx {signal.atr_ratio:.2f}\n"
-            f"💵 PAYOUT {signal.payout:.0f}% ¦ AMOUNT ${self.config.base_amount * (2 if signal.gale else 1):g}\n"
+            f"💵 PAYOUT {signal.payout:.0f}% (manual) ¦ "
+            f"AMOUNT ${self.config.base_amount * (2 if signal.gale else 1):g}\n"
             f"Reason: {signal.reason}\n"
             f"🕯️ Last Closed 5M ({candle_time:%Y-%m-%d %H:%M:%S %Z}): "
             f"O={signal.candle.open:.5f} | C={signal.candle.close:.5f}"

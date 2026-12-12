@@ -1,9 +1,10 @@
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from qxsignal.models import Candle, Signal
 from qxsignal.storage import Store
+from qxsignal.telegram_bot import TelegramBot
 
 
 class StoreTests(unittest.TestCase):
@@ -46,6 +47,17 @@ class StoreTests(unittest.TestCase):
         self.assertFalse(self.store.signals_enabled())
         self.store.set_signals_enabled(True)
         self.assertTrue(self.store.signals_enabled())
+
+    def test_payout_values_expire_after_fifteen_minutes(self) -> None:
+        self.store.set_payout("EUR/USD OTC", 85, self.now)
+        self.assertEqual(self.store.payout("EUR/USD OTC", self.now), 85)
+        later = self.now + timedelta(minutes=16)
+        self.assertIsNone(self.store.payout("EUR/USD OTC", later))
+
+    def test_pair_command_names_resolve_to_allowed_otc_instruments(self) -> None:
+        self.assertEqual(TelegramBot._normalize_pair("EURUSD_otc"), "EUR/USD OTC")
+        self.assertEqual(TelegramBot._normalize_pair("USD/JPY OTC"), "USD/JPY OTC")
+        self.assertIsNone(TelegramBot._normalize_pair("BTCUSD_otc"))
 
 
 if __name__ == "__main__":

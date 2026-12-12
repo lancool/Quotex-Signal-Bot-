@@ -37,6 +37,11 @@ class Store:
                     key TEXT PRIMARY KEY,
                     value TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS payouts (
+                    pair TEXT PRIMARY KEY,
+                    percentage REAL NOT NULL,
+                    updated_at INTEGER NOT NULL
+                );
                 """
             )
 
@@ -94,6 +99,49 @@ class Store:
     def set_signals_enabled(self, enabled: bool) -> None:
         with self._connect() as db:
             self._set(db, "signals_enabled", "1" if enabled else "0")
+
+    def set_payout(self, pair: str, percentage: float, now: datetime) -> None:
+        if not 0 <= percentage <= 100:
+            raise ValueError("Payout must be between 0 and 100")
+        with self._connect() as db:
+            db.execute(
+                """INSERT INTO payouts (pair, percentage, updated_at)
+                   VALUES (?, ?, ?)
+                   ON CONFLICT(pair) DO UPDATE SET
+                   percentage = excluded.percentage, updated_at = excluded.updated_at""",
+                (pair, percentage, int(now.timestamp())),
+            )
+
+    def payout(self, pair: str, now: datetime, max_age_seconds: int = 900) -> float | None:
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT percentage, updated_at FROM payouts WHERE pair = ?", (pair,)
+            ).fetchone()
+        age = int(now.timestamp()) - row["updated_at"] if row is not None else None
+        if age is None or not 0 <= age <= max_age_seconds:
+            return None
+        return float(row["percentage"])
+
+    def configured_payouts(self, now: datetime, max_age_seconds: int = 900) -> dict[str, float]:
+        with self._connect() as db:
+            rows = db.execute("SELECT pair, percentage, updated_at FROM payouts").fetchall()
+        now_epoch = int(now.timestamp())
+        return {
+            row["pair"]: float(row["percentage"])
+            for row in rows
+            if 0 <= now_epoch - row["updated_at"] <= max_age_seconds
+        }
+
+    def last_scan_at(self) -> int | None:
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT value FROM state WHERE key = 'last_manual_scan'"
+            ).fetchone()
+        return int(row["value"]) if row else None
+
+    def record_scan_attempt(self, now: datetime) -> None:
+        with self._connect() as db:
+            self._set(db, "last_manual_scan", str(int(now.timestamp())))
 
     def last_signal_at(self, pair: str) -> int | None:
         with self._connect() as db:
