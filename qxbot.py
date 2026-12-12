@@ -1,20 +1,69 @@
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 import json
 import logging
 import os
 import re
 import sqlite3
+import subprocess
+import sys
 import time
 import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from math import isfinite, sqrt
+from pathlib import Path
 from typing import Any
 from typing import Awaitable, Callable, Iterator
 from zoneinfo import ZoneInfo
+
+
+def ensure_dependencies() -> None:
+    required = {
+        "httpx": "httpx",
+        "dotenv": "python-dotenv",
+        "otcharts": "otcharts",
+        "telegram": "python-telegram-bot",
+    }
+    missing = [
+        package
+        for module, package in required.items()
+        if importlib.util.find_spec(module) is None
+    ]
+    if not missing:
+        return
+
+    requirements = Path(__file__).resolve().with_name("requirements.txt")
+    command = [sys.executable, "-m", "pip", "install", "--disable-pip-version-check"]
+    if requirements.is_file():
+        command.extend(["-r", str(requirements)])
+    else:
+        command.extend(
+            ["httpx>=0.27,<1", "otcharts>=0.8,<1", "python-dotenv>=1,<2",
+             "python-telegram-bot>=21,<23"]
+        )
+
+    print(
+        "Installing missing bot dependencies: " + ", ".join(missing),
+        flush=True,
+    )
+    subprocess.run(command, check=True)
+    still_missing = [
+        module
+        for module in required
+        if importlib.util.find_spec(module) is None
+    ]
+    if still_missing:
+        raise RuntimeError(
+            "Dependency installation completed, but these libraries are still "
+            f"unavailable: {', '.join(still_missing)}"
+        )
+
+
+ensure_dependencies()
 
 import httpx
 from dotenv import load_dotenv

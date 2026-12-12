@@ -39,6 +39,8 @@ cp .env.example .env
 python qxbot.py
 ```
 
+For BotifyHost, upload `qxbot.py`, `requirements.txt`, and your `.env`. If BotifyHost always starts a file named `bot.py`, upload `qxbot.py` under that filename. The script checks for its Python libraries and installs missing ones from `requirements.txt` on startup, so the first launch needs internet access and permission for pip installs. If the host blocks package installation, use its app settings to select/install the listed requirements.
+
 The bot stores selected pairs, manual payouts, signal outcomes, and pause state in SQLite. Set `DATABASE_PATH` to a persistent local path if you want to choose it explicitly.
 
 ## Telegram commands
