@@ -82,6 +82,7 @@ from telegram.ext import (
     MessageHandler,
     filters,
 )
+from telegram.error import Forbidden
 
 # Configuration
 
@@ -858,9 +859,18 @@ class TelegramBot:
         )
 
     async def start(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-        if not self._authorized(update) or not update.message:
+        message = update.effective_message
+        chat = update.effective_chat
+        if not message or not chat:
             return
-        await update.message.reply_text(
+        if not self._authorized(update):
+            await message.reply_text(
+                f"This chat's Telegram ID is `{chat.id}`. Set "
+                "`TELEGRAM_CHAT_ID` to this value in BotifyHost, then restart.",
+                parse_mode="Markdown",
+            )
+            return
+        await message.reply_text(
             "Quotex OTC 5-minute signal bot is running in read-only mode. "
             "It never places trades. Use the buttons below to pause or resume signals.",
             reply_markup=self._control_keyboard(),
@@ -1366,7 +1376,14 @@ async def run() -> None:
     await bot.application.updater.start_polling()
     logger.info("Telegram bot started in on-demand mode; no background scans")
     try:
-        await bot.send_control_panel()
+        try:
+            await bot.send_control_panel()
+        except Forbidden:
+            logger.exception(
+                "Could not send startup message. Open the bot from your personal "
+                "Telegram account and send /start to get that chat's ID, then set "
+                "TELEGRAM_CHAT_ID in BotifyHost."
+            )
         await asyncio.Event().wait()
     finally:
         await bot.application.updater.stop()

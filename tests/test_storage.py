@@ -102,6 +102,21 @@ class StoreTests(unittest.TestCase):
         )
         message.reply_text.assert_awaited_once()
 
+    def test_unauthorized_start_reports_callers_chat_id_for_configuration(self) -> None:
+        bot = TelegramBot.__new__(TelegramBot)
+        bot._authorized = lambda update: False
+        message = SimpleNamespace(reply_text=AsyncMock())
+        update = SimpleNamespace(
+            effective_message=message,
+            effective_chat=SimpleNamespace(id=123456789),
+        )
+
+        asyncio.run(bot.start(update, SimpleNamespace()))
+
+        message.reply_text.assert_awaited_once()
+        self.assertIn("123456789", message.reply_text.await_args.args[0])
+        self.assertIn("TELEGRAM_CHAT_ID", message.reply_text.await_args.args[0])
+
 
 if __name__ == "__main__":
     unittest.main()
