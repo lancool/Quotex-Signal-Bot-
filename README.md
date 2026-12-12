@@ -2,7 +2,7 @@
 
 The bot fetches recent Quotex OTC 5-minute candles from OTCharts on demand. It never uses a Quotex SSID, creates live streams, or places trades. OTCharts is independent of Quotex and is not an official broker API.
 
-At startup the bot does not assume a hardcoded watchlist. Use `/pairs` to fetch the forex OTC symbols currently exposed and open in your OTCharts Quotex book, then `/select 1 2 3` to choose up to five. Crypto and non-FX instruments are filtered out. Pair discovery is cached for 15 minutes; `/pairs refresh` forces a fresh provider lookup and consumes an API request.
+At startup the bot does not assume a hardcoded watchlist. Use `/pairs` to fetch the forex OTC symbols currently exposed and open in your OTCharts Quotex book, then `/select 1 2 3` to choose up to five. BTC/USD OTC is also supported if OTCharts lists it; other crypto and non-FX instruments are filtered out. Pair discovery is cached for 15 minutes; `/pairs refresh` forces a fresh provider lookup and consumes an API request.
 
 The bot requires closed 5-minute candles, a manually confirmed payout of at least 80%, ADX above 25, all four signal checks, and no USD news blackout. Since the free OTCharts tier does not include payout percentages, manually enter a selected pair's current payout with `/payout EURUSD_otc 85`. The entry expires after 15 minutes. If a pair is closed, absent from the provider book, lacks enough candles, or has stale data, the bot skips it.
 

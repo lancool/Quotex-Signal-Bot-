@@ -26,17 +26,20 @@ class OTChartsFeedTests(unittest.TestCase):
         self.assertIsNone(SYMBOL_PATTERN.fullmatch("EURUSD"))
         self.assertEqual(VENUE, "quotex")
 
-    def test_discovers_available_currency_otc_pairs_and_excludes_crypto(self) -> None:
+    def test_discovers_forex_and_btc_usd_but_excludes_other_crypto(self) -> None:
         rows = [
             SimpleNamespace(symbol="EURUSD_otc", is_otc=True, open=True),
             SimpleNamespace(symbol="GBPJPY_otc", is_otc=True, open=True),
             SimpleNamespace(symbol="BTCUSD_otc", is_otc=True, open=True),
+            SimpleNamespace(symbol="ETHUSD_otc", is_otc=True, open=True),
+            SimpleNamespace(symbol="BTCJPY_otc", is_otc=True, open=True),
         ]
         with patch.object(self.feed.client, "symbols", return_value=rows):
             supported = asyncio.run(self.feed.available_pairs())
         self.assertEqual(
             supported,
             [
+                PairOption("BTCUSD_otc", "BTC/USD OTC", True),
                 PairOption("EURUSD_otc", "EUR/USD OTC", True),
                 PairOption("GBPJPY_otc", "GBP/JPY OTC", True),
             ],

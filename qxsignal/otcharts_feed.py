@@ -72,11 +72,13 @@ class OTChartsFeed:
         for item in rows:
             symbol = str(item.symbol)
             match = SYMBOL_PATTERN.fullmatch(symbol)
+            base, quote = match.groups() if match else ("", "")
+            is_currency_pair = base in CURRENCY_CODES and quote in CURRENCY_CODES
+            is_supported_crypto_pair = symbol == "BTCUSD_otc"
             if (
                 not match
-                or match.group(1) not in CURRENCY_CODES
-                or match.group(2) not in CURRENCY_CODES
-                or match.group(1) == match.group(2)
+                or not (is_currency_pair or is_supported_crypto_pair)
+                or (is_currency_pair and base == quote)
                 or item.is_otc is not True
                 or symbol in seen
             ):
@@ -84,7 +86,7 @@ class OTChartsFeed:
             options.append(
                 PairOption(
                     symbol=symbol,
-                    label=f"{match.group(1)}/{match.group(2)} OTC",
+                    label=f"{base}/{quote} OTC",
                     is_open=item.open is True,
                 )
             )
